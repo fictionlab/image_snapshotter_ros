@@ -18,17 +18,20 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
-#include <thread>
+#include <utility>
 
 #include "image_snapshotter_interfaces/srv/get_still.hpp"
+#include "rclcpp/logging.hpp"
 #include "rclcpp/node.hpp"
 #include "rclcpp/node_options.hpp"
 #include "rclcpp/service.hpp"
 #include "rclcpp/subscription.hpp"
 #include "rclcpp/timer.hpp"
+#include "rclcpp/utilities.hpp"
 #include "rmw/types.h"
 #include "sensor_msgs/msg/compressed_image.hpp"
 
@@ -79,7 +82,7 @@ private:
     }
 
     stored_request_header_ = request_header;
-    double timeout = request->timeout == 0.0 ? 2.0 : request->timeout;
+    const double timeout = request->timeout == 0.0 ? 2.0 : request->timeout;
     timeout_timer_ = this->create_wall_timer(
         std::chrono::duration<double>(timeout),
         std::bind(&ImageSnapshotter::handle_timeout, this));
