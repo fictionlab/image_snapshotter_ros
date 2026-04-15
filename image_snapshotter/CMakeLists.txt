@@ -1,12 +1,21 @@
 cmake_minimum_required(VERSION 3.10)
 project(image_snapshotter)
 
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
 find_package(ament_cmake REQUIRED)
+find_package(generate_parameter_library REQUIRED)
 find_package(image_snapshotter_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
 find_package(rmw REQUIRED)
 find_package(sensor_msgs REQUIRED)
+
+generate_parameter_library(
+  image_snapshotter_params
+  src/image_snapshotter_params.yaml
+)
 
 add_library(${PROJECT_NAME} SHARED
   src/image_snapshotter.cpp
@@ -18,6 +27,7 @@ target_link_libraries(${PROJECT_NAME}
     rclcpp_components::component
     rmw::rmw
     image_snapshotter_interfaces::image_snapshotter_interfaces__rosidl_typesupport_cpp
+    image_snapshotter_params
     sensor_msgs::sensor_msgs__rosidl_typesupport_cpp
 )
 
@@ -40,6 +50,7 @@ if(BUILD_TESTING)
     include(ProcessorCount)
     processorcount(N)
     set(ament_cmake_clang_tidy_JOBS ${N})
+    set(ament_cmake_clang_tidy_HEADER_FILTER "^(?!.*image_snapshotter_params\\.hpp).*")
   else()
     list(APPEND AMENT_LINT_AUTO_EXCLUDE
       ament_cmake_clang_tidy

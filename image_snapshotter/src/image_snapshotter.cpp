@@ -24,6 +24,7 @@
 #include <string>
 #include <utility>
 
+#include "image_snapshotter/image_snapshotter_params.hpp"
 #include "image_snapshotter_interfaces/srv/get_still.hpp"
 #include "rclcpp/logging.hpp"
 #include "rclcpp/node.hpp"
@@ -31,7 +32,6 @@
 #include "rclcpp/service.hpp"
 #include "rclcpp/subscription.hpp"
 #include "rclcpp/timer.hpp"
-#include "rclcpp/utilities.hpp"
 #include "rmw/types.h"
 #include "sensor_msgs/msg/compressed_image.hpp"
 
@@ -39,21 +39,33 @@ namespace image_snapshotter
 {
 class ImageSnapshotter : public rclcpp::Node
 {
+  std::shared_ptr<rclcpp::Service<image_snapshotter_interfaces::srv::GetStill>> get_still_service_;
+  std::shared_ptr<rmw_request_id_t> stored_request_header_;
+  rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr image_subscription_;
+  rclcpp::TimerBase::SharedPtr timeout_timer_;
+  std::shared_ptr<image_snapshotter_params::ParamListener> param_listener_;
+  image_snapshotter_params::Params params_;
+
 public:
   explicit ImageSnapshotter(const rclcpp::NodeOptions & options)
   : Node("image_snapshotter", options)
   {
-    auto fq_topic = this->get_node_topics_interface()->resolve_topic_name("image_raw/compressed");
+    // auto fq_topic = this->get_node_topics_interface()->resolve_topic_name("image_raw/compressed");
 
-    while (this->count_publishers(fq_topic) == 0) {
-      if (!rclcpp::ok()) {
-        RCLCPP_ERROR(this->get_logger(), "Interrupted while waiting for the publisher. Exiting.");
-        return;
-      }
-      RCLCPP_WARN(this->get_logger(), "Waiting for a publisher on %s topic...", fq_topic.c_str());
-      rclcpp::sleep_for(std::chrono::seconds(1));
-    }
-    RCLCPP_INFO(this->get_logger(), "Publisher found. Ready to get stills.");
+    // while (this->count_publishers(fq_topic) == 0) {
+    //   if (!rclcpp::ok()) {
+    //     RCLCPP_ERROR(this->get_logger(), "Interrupted while waiting for the publisher. Exiting.");
+    //     return;
+    //   }
+    //   RCLCPP_WARN(this->get_logger(), "Waiting for a publisher on %s topic...", fq_topic.c_str());
+    //   rclcpp::sleep_for(std::chrono::seconds(1));
+    // }
+    // RCLCPP_INFO(this->get_logger(), "Publisher found. Ready to get stills.");
+
+    param_listener_ = std::make_shared<image_snapshotter_params::ParamListener>(this);
+    param_listener_->setUserCallback(
+      [this](const image_snapshotter_params::Params & params) { params_ = params; });
+    params_ = param_listener_->get_params();
 
     get_still_service_ = this->create_service<image_snapshotter_interfaces::srv::GetStill>(
       "get_still",
@@ -133,11 +145,6 @@ private:
     image_subscription_ = nullptr;
     stored_request_header_ = nullptr;
   }
-
-  std::shared_ptr<rclcpp::Service<image_snapshotter_interfaces::srv::GetStill>> get_still_service_;
-  std::shared_ptr<rmw_request_id_t> stored_request_header_;
-  rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr image_subscription_;
-  rclcpp::TimerBase::SharedPtr timeout_timer_;
 };
 
 }  // namespace image_snapshotter

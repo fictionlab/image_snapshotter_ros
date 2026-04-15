@@ -1,0 +1,40 @@
+image_snapshotter_params:
+  output_path:
+    type: string
+    description: "Path to save the captured images."
+    default_value: "/tmp/image_snapshots"
+    read_only: true
+  filename_format:
+    type: string
+    description: >
+      The format string passed to std::format to generate the filename (excluding the extension) for each snapshot.
+      The arguments passed to std::format are (in order):
+      0: The wall clock time point when the snapshot was taken, as a std::chrono::time_point.
+      1: The wall clock time point in a local timezone when the snapshot was taken, as std::chrono::zoned_time.
+      2: The ROS time point from the header of the captured image, as a std::chrono::time_point.
+      3: The ROS time point in a local timezone from the header of the captured image, as std::chrono::zoned_time.
+      4: The sequence number of the captured image, as a uint32_t.
+      5: The frame ID from the header of the captured image, as a std::string_view.
+    default_value: "{1:%FT%T%Ez}_{4:06d}"
+  cam_base_topic:
+    type: string
+    description: "The topic where the raw camera images are published."
+    default_value: "camera/image_raw"
+  image_sub_compressed:
+    type: bool
+    description: >
+      Whether to subscribe to the compressed image topic (camera/image_raw/compressed) instead of the raw image topic.
+      When true, the files will not be decoded and re-encoded, but instead saved directly as they are received.
+    default_value: false
+  output_image_format:
+    type: string
+    description: >
+      The format to save the captured images in. Only used when image_sub_compressed is false.
+      Supported formats are those supported by OpenCV's imwrite function (e.g., jpg, png, tiff).
+    default_value: "png"
+  compression_options:
+    jpeg_quality:
+      type: int
+      description: "The quality of the saved JPEG images (0-100). Only used when output_image_format is jpg."
+      default_value: 95
+
