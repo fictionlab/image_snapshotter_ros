@@ -4,7 +4,15 @@ project(image_snapshotter)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+find_package(OpenCV 4 QUIET
+  COMPONENTS
+    opencv_core
+    opencv_imgproc
+    opencv_imgcodecs
+)
+
 find_package(ament_cmake REQUIRED)
+find_package(cv_bridge REQUIRED)
 find_package(generate_parameter_library REQUIRED)
 find_package(image_snapshotter_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
@@ -23,11 +31,15 @@ add_library(${PROJECT_NAME} SHARED
 
 target_link_libraries(${PROJECT_NAME}
   PRIVATE
+    cv_bridge::cv_bridge
+    image_snapshotter_interfaces::image_snapshotter_interfaces__rosidl_typesupport_cpp
+    image_snapshotter_params
+    opencv_core
+    opencv_imgproc
+    opencv_imgcodecs
     rclcpp::rclcpp
     rclcpp_components::component
     rmw::rmw
-    image_snapshotter_interfaces::image_snapshotter_interfaces__rosidl_typesupport_cpp
-    image_snapshotter_params
     sensor_msgs::sensor_msgs__rosidl_typesupport_cpp
 )
 

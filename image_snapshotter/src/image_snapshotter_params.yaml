@@ -30,11 +30,12 @@ image_snapshotter_params:
     type: string
     description: >
       The format to save the captured images in. Only used when image_sub_compressed is false.
-      Supported formats are those supported by OpenCV's imwrite function (e.g., jpg, png, tiff).
+      Supported formats are 'jpeg', 'png', and 'tiff'.
     default_value: "png"
+    validation:
+      one_of<>: [["jpeg", "png", "tiff"]]
   compression_options:
     jpeg_quality:
       type: int
-      description: "The quality of the saved JPEG images (0-100). Only used when output_image_format is jpg."
+      description: "The quality of the saved JPEG images (0-100). Only used when output_image_format is jpeg."
       default_value: 95
-

@@ -1,0 +1,18 @@
+# The timeout in seconds to wait for the next camera still. Default is 2.0 seconds if set to 0.0.
+float64 timeout
+
+# Whether to save the captured still image to a file on disk.
+bool save_to_file true
+
+# Whether to include the captured still image in the response.
+bool include_in_response false
+---
+# Whether the request was successful.
+bool success
+
+# If not successful, provide a reason.
+string reason
+
+# The captured still image as a compressed image message.
+# This field is only populated if include_in_response is true and the capture was successful.
+sensor_msgs/CompressedImage still

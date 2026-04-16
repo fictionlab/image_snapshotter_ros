@@ -21,27 +21,36 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc/imgproc.hpp>
 #include <string>
 #include <utility>
 
+#include "cv_bridge/cv_bridge.hpp"
 #include "image_snapshotter/image_snapshotter_params.hpp"
-#include "image_snapshotter_interfaces/srv/get_still.hpp"
+#include "image_snapshotter_interfaces/srv/capture_still.hpp"
 #include "rclcpp/logging.hpp"
 #include "rclcpp/node.hpp"
 #include "rclcpp/node_options.hpp"
+#include "rclcpp/qos_overriding_options.hpp"
 #include "rclcpp/service.hpp"
 #include "rclcpp/subscription.hpp"
+#include "rclcpp/subscription_options.hpp"
 #include "rclcpp/timer.hpp"
 #include "rmw/types.h"
 #include "sensor_msgs/msg/compressed_image.hpp"
+#include "sensor_msgs/msg/image.hpp"
 
 namespace image_snapshotter
 {
 class ImageSnapshotter : public rclcpp::Node
 {
-  std::shared_ptr<rclcpp::Service<image_snapshotter_interfaces::srv::GetStill>> get_still_service_;
+  std::shared_ptr<rclcpp::Service<image_snapshotter_interfaces::srv::CaptureStill>>
+    capture_still_service_;
+  std::shared_ptr<image_snapshotter_interfaces::srv::CaptureStill::Request> stored_request_;
   std::shared_ptr<rmw_request_id_t> stored_request_header_;
-  rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr image_subscription_;
+  rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_subscription_;
+  rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr image_compressed_subscription_;
   rclcpp::TimerBase::SharedPtr timeout_timer_;
   std::shared_ptr<image_snapshotter_params::ParamListener> param_listener_;
   image_snapshotter_params::Params params_;
@@ -50,61 +59,62 @@ public:
   explicit ImageSnapshotter(const rclcpp::NodeOptions & options)
   : Node("image_snapshotter", options)
   {
-    // auto fq_topic = this->get_node_topics_interface()->resolve_topic_name("image_raw/compressed");
-
-    // while (this->count_publishers(fq_topic) == 0) {
-    //   if (!rclcpp::ok()) {
-    //     RCLCPP_ERROR(this->get_logger(), "Interrupted while waiting for the publisher. Exiting.");
-    //     return;
-    //   }
-    //   RCLCPP_WARN(this->get_logger(), "Waiting for a publisher on %s topic...", fq_topic.c_str());
-    //   rclcpp::sleep_for(std::chrono::seconds(1));
-    // }
-    // RCLCPP_INFO(this->get_logger(), "Publisher found. Ready to get stills.");
-
     param_listener_ = std::make_shared<image_snapshotter_params::ParamListener>(this);
     param_listener_->setUserCallback(
       [this](const image_snapshotter_params::Params & params) { params_ = params; });
     params_ = param_listener_->get_params();
 
-    get_still_service_ = this->create_service<image_snapshotter_interfaces::srv::GetStill>(
-      "get_still",
-      std::bind(
-        &ImageSnapshotter::handle_get_still, this, std::placeholders::_1, std::placeholders::_2));
+    capture_still_service_ = this->create_service<image_snapshotter_interfaces::srv::CaptureStill>(
+      "~/capture_still", std::bind(
+                           &ImageSnapshotter::handle_capture_still, this, std::placeholders::_1,
+                           std::placeholders::_2));
+
+    RCLCPP_INFO(this->get_logger(), "ImageSnapshotter node has been initialized.");
   }
 
 private:
-  void handle_get_still(
+  void handle_capture_still(
     const std::shared_ptr<rmw_request_id_t> request_header,
-    const std::shared_ptr<image_snapshotter_interfaces::srv::GetStill::Request> request)
+    const std::shared_ptr<image_snapshotter_interfaces::srv::CaptureStill::Request> request)
   {
-    RCLCPP_INFO(this->get_logger(), "Received get_still request");
+    RCLCPP_INFO(this->get_logger(), "Received CaptureStill request");
 
     if (stored_request_header_ != nullptr) {
       std::string error_msg =
         "A previous request is still being processed. "
         "Ignoring this new request.";
       RCLCPP_WARN(this->get_logger(), "%s", error_msg.c_str());
-      image_snapshotter_interfaces::srv::GetStill::Response response;
+      image_snapshotter_interfaces::srv::CaptureStill::Response response;
       response.success = false;
       response.reason = std::move(error_msg);
-      get_still_service_->send_response(*request_header, response);
+      capture_still_service_->send_response(*request_header, response);
       return;
     }
 
+    stored_request_ = request;
     stored_request_header_ = request_header;
     const double timeout = request->timeout == 0.0 ? 2.0 : request->timeout;
-    timeout_timer_ = this->create_wall_timer(
+    timeout_timer_ = this->create_timer(
       std::chrono::duration<double>(timeout), std::bind(&ImageSnapshotter::handle_timeout, this));
 
-    image_subscription_ = this->create_subscription<sensor_msgs::msg::CompressedImage>(
-      "image_raw/compressed", 1,
-      std::bind(&ImageSnapshotter::handle_image, this, std::placeholders::_1));
+    auto sub_options = rclcpp::SubscriptionOptions();
+    sub_options.qos_overriding_options = rclcpp::QosOverridingOptions::with_default_policies();
+
+    if (params_.image_sub_compressed) {
+      image_compressed_subscription_ = this->create_subscription<sensor_msgs::msg::CompressedImage>(
+        params_.cam_base_topic + "/compressed", 1,
+        std::bind(&ImageSnapshotter::handle_image_compressed, this, std::placeholders::_1),
+        sub_options);
+    } else {
+      image_subscription_ = this->create_subscription<sensor_msgs::msg::Image>(
+        params_.cam_base_topic, 1,
+        std::bind(&ImageSnapshotter::handle_image, this, std::placeholders::_1), sub_options);
+    }
   }
 
   void handle_timeout()
   {
-    RCLCPP_WARN(this->get_logger(), "GetStill request timed out.");
+    RCLCPP_WARN(this->get_logger(), "CaptureStill request timed out.");
 
     if (stored_request_header_ == nullptr) {
       RCLCPP_WARN(this->get_logger(), "No stored request header found on timeout. Ignoring.");
@@ -112,39 +122,118 @@ private:
     }
 
     if (stored_request_header_ != nullptr) {
-      image_snapshotter_interfaces::srv::GetStill::Response response;
+      image_snapshotter_interfaces::srv::CaptureStill::Response response;
       response.success = false;
       response.reason = "Request timed out waiting for an image.";
-      get_still_service_->send_response(*stored_request_header_, response);
-      stored_request_header_ = nullptr;
+      capture_still_service_->send_response(*stored_request_header_, response);
     }
-    timeout_timer_->cancel();
-    timeout_timer_ = nullptr;
-    image_subscription_ = nullptr;
-    stored_request_header_ = nullptr;
+
+    this->cleanup();
   }
 
-  void handle_image(sensor_msgs::msg::CompressedImage::UniquePtr msg)
+  void handle_image_compressed(sensor_msgs::msg::CompressedImage::UniquePtr msg)
   {
-    RCLCPP_INFO(this->get_logger(), "Received image, sending response.");
-
     if (stored_request_header_ == nullptr) {
       RCLCPP_ERROR(this->get_logger(), "No stored request header found. Ignoring received image.");
       return;
     }
 
-    image_snapshotter_interfaces::srv::GetStill::Response response;
+    image_snapshotter_interfaces::srv::CaptureStill::Response response;
     response.success = true;
-    response.still.header = msg->header;
-    response.still.format = msg->format;
-    response.still.data = std::move(msg->data);
-    get_still_service_->send_response(*stored_request_header_, response);
 
-    timeout_timer_->cancel();
-    timeout_timer_ = nullptr;
+    if (stored_request_->save_to_file) {
+      try {
+        save_image_to_file(*msg);
+      } catch (const std::exception & e) {
+        std::string error_msg = std::string("Failed to save image to file: ") + e.what();
+        RCLCPP_ERROR(this->get_logger(), "%s", error_msg.c_str());
+        response.success = false;
+        response.reason = std::move(error_msg);
+      }
+    }
+
+    if (stored_request_->include_in_response) {
+      response.still.header = msg->header;
+      response.still.format = msg->format;
+      response.still.data = std::move(msg->data);
+    }
+
+    RCLCPP_INFO(this->get_logger(), "Successfully processed image and sending response.");
+
+    capture_still_service_->send_response(*stored_request_header_, response);
+    this->cleanup();
+  }
+
+  void handle_image(sensor_msgs::msg::Image::ConstSharedPtr msg)
+  {
+    if (stored_request_header_ == nullptr) {
+      RCLCPP_ERROR(this->get_logger(), "No stored request header found. Ignoring received image.");
+      return;
+    }
+
+    image_snapshotter_interfaces::srv::CaptureStill::Response response;
+
+    cv_bridge::CvImageConstPtr cv_image;
+    try {
+      cv_image = cv_bridge::toCvShare(msg);
+    } catch (const cv_bridge::Exception & e) {
+      std::string error_msg = std::string("Failed to convert image to OpenCV format: ") + e.what();
+      RCLCPP_ERROR(this->get_logger(), "%s", error_msg.c_str());
+      response.success = false;
+      response.reason = std::move(error_msg);
+      capture_still_service_->send_response(*stored_request_header_, response);
+      this->cleanup();
+      return;
+    }
+
+    sensor_msgs::msg::CompressedImage::UniquePtr compressed_msg =
+      std::make_unique<sensor_msgs::msg::CompressedImage>();
+    try {
+      this->compress_image(cv_image, *compressed_msg);
+    } catch (const std::exception & e) {
+      std::string error_msg = std::string("Failed to compress image: ") + e.what();
+      RCLCPP_ERROR(this->get_logger(), "%s", error_msg.c_str());
+      response.success = false;
+      response.reason = std::move(error_msg);
+      capture_still_service_->send_response(*stored_request_header_, response);
+      this->cleanup();
+      return;
+    }
+
+    this->handle_image_compressed(std::move(compressed_msg));
+  }
+
+  void cleanup()
+  {
+    if (timeout_timer_ != nullptr) {
+      timeout_timer_->cancel();
+      timeout_timer_ = nullptr;
+    }
     image_subscription_ = nullptr;
+    image_compressed_subscription_ = nullptr;
+    stored_request_ = nullptr;
     stored_request_header_ = nullptr;
   }
+
+  void compress_image(
+    const cv_bridge::CvImageConstPtr & cv_image, sensor_msgs::msg::CompressedImage & compressed_msg)
+  {
+    std::vector<uint8_t> compressed_data;
+    cv::imencode(
+      "." + params_.output_image_format, cv_image->image, compressed_data,
+      this->get_compression_params());
+
+    compressed_msg.header = cv_image->header;
+    compressed_msg.format = params_.output_image_format;
+    compressed_msg.data = std::move(compressed_data);
+  }
+
+  std::vector<int> get_compression_params() const
+  {
+    return {cv::IMWRITE_JPEG_QUALITY, static_cast<int>(params_.compression_options.jpeg_quality)};
+  }
+
+  void save_image_to_file(const sensor_msgs::msg::CompressedImage & msg) {}
 };
 
 }  // namespace image_snapshotter
