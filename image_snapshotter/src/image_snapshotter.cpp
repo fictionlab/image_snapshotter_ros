@@ -19,6 +19,9 @@
 // THE SOFTWARE.
 
 #include <chrono>
+#include <filesystem>
+#include <format>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <opencv2/imgcodecs.hpp>
@@ -54,6 +57,7 @@ class ImageSnapshotter : public rclcpp::Node
   rclcpp::TimerBase::SharedPtr timeout_timer_;
   std::shared_ptr<image_snapshotter_params::ParamListener> param_listener_;
   image_snapshotter_params::Params params_;
+  uint32_t snapshot_sequence_number_{0};
 
 public:
   explicit ImageSnapshotter(const rclcpp::NodeOptions & options)
@@ -234,7 +238,42 @@ private:
     return {cv::IMWRITE_JPEG_QUALITY, static_cast<int>(params_.compression_options.jpeg_quality)};
   }
 
-  void save_image_to_file(const sensor_msgs::msg::CompressedImage & msg) {}
+  void save_image_to_file(const sensor_msgs::msg::CompressedImage & msg)
+  {
+    std::filesystem::path output_path(params_.output_path);
+    if (!std::filesystem::exists(output_path)) {
+      std::filesystem::create_directories(output_path);
+    } else if (!std::filesystem::is_directory(output_path)) {
+      throw std::runtime_error("Output path exists but is not a directory: " + params_.output_path);
+    }
+
+    std::string filename = this->generate_filename(msg);
+
+    std::filesystem::path file_path = output_path / (filename + "." + params_.output_image_format);
+    std::ofstream file(file_path, std::ios::binary);
+    if (!file) {
+      throw std::runtime_error("Failed to open file for writing: " + file_path.string());
+    }
+    file.write(reinterpret_cast<const char *>(msg.data.data()), msg.data.size());
+    snapshot_sequence_number_++;
+  }
+
+  std::string generate_filename(const sensor_msgs::msg::CompressedImage & msg) const
+  {
+    auto wall_tp = std::chrono::system_clock::now();
+    auto wall_zoned = std::chrono::zoned_time{std::chrono::current_zone(), wall_tp};
+
+    auto ros_ns = std::chrono::nanoseconds(
+      static_cast<int64_t>(msg.header.stamp.sec) * 1'000'000'000LL + msg.header.stamp.nanosec);
+    auto ros_tp = std::chrono::sys_time<std::chrono::nanoseconds>(ros_ns);
+    auto ros_zoned = std::chrono::zoned_time{std::chrono::current_zone(), ros_tp};
+
+    std::string_view frame_id{msg.header.frame_id};
+    return std::vformat(
+      params_.filename_format,
+      std::make_format_args(
+        wall_tp, wall_zoned, ros_tp, ros_zoned, snapshot_sequence_number_, frame_id));
+  }
 };
 
 }  // namespace image_snapshotter
