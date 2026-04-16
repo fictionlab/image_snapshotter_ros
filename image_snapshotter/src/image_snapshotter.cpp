@@ -98,7 +98,8 @@ private:
       std::chrono::duration<double>(timeout), std::bind(&ImageSnapshotter::handle_timeout, this));
 
     auto sub_options = rclcpp::SubscriptionOptions();
-    sub_options.qos_overriding_options = rclcpp::QosOverridingOptions::with_default_policies();
+    sub_options.qos_overriding_options = rclcpp::QosOverridingOptions(
+      {rclcpp::QosPolicyKind::Reliability, rclcpp::QosPolicyKind::Durability});
 
     if (params_.image_sub_compressed) {
       image_compressed_subscription_ = this->create_subscription<sensor_msgs::msg::CompressedImage>(
